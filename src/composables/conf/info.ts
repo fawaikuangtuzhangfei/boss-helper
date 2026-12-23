@@ -53,6 +53,9 @@ export const defaultFormData: FormData = {
   deliveryLimit: {
     value: 120,
   },
+  filterLimit: {
+    value: 0,
+  },
   greetingVariable: {
     value: false,
   },

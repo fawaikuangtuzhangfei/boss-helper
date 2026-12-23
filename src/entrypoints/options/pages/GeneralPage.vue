@@ -51,6 +51,19 @@ const configLevelOptions = [
               :step="10"
             />
           </UFormField>
+
+          <UFormField
+            v-if="conf.configLevel.intermediate"
+            label="筛选上限"
+            data-help="仅筛选模式统计实际拉取详情/AI 评估的新岗位数，仅生成模式统计新生成的草稿数；0 表示不限，达到上限后自动停止。"
+          >
+            <UInputNumber
+              v-model="conf.formData.filterLimit.value"
+              :min="0"
+              :max="500"
+              :step="10"
+            />
+          </UFormField>
         </div>
       </UCard>
       <UCard

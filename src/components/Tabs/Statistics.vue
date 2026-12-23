@@ -157,7 +157,7 @@ onMounted(() => {
         <UButton
           color="neutral"
           :disabled="startDisabled"
-          data-help="仅筛选岗位，不自动投递"
+          data-help="仅筛选岗位，不自动投递（可在基础设置中配置筛选上限）"
           @click="actions.run(filterLabel, () => helper.start('filter'))"
         >
           {{ filterLabel }}
@@ -165,7 +165,7 @@ onMounted(() => {
         <UButton
           color="neutral"
           :disabled="startDisabled"
-          data-help="仅生成招呼语草稿，不自动投递"
+          data-help="仅生成招呼语草稿，不自动投递（可在基础设置中配置筛选上限）"
           @click="actions.run(generateLabel, () => helper.start('generate'))"
         >
           {{ generateLabel }}

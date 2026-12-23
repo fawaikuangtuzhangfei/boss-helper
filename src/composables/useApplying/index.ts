@@ -285,24 +285,29 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
     }
   }
 
-  const runJob = async (data: WorkflowData<T, S>, mode: WorkflowMode, index = 0) => {
+  const runJob = async (
+    data: WorkflowData<T, S>,
+    mode: WorkflowMode,
+    index = 0,
+  ): Promise<boolean> => {
     const key = data.jobData.key
-    if (isBlocked(key)) return
+    if (isBlocked(key)) return false
     if (helper.conf.formData.useCache?.value && mode !== 'delivery') {
       try {
         const cached = await helper.jobCache.get(key, helper.conf.formData.useCache.expire)
-        if (isBlocked(key)) return
+        if (isBlocked(key)) return false
         if (cached) {
           logger.info('命中岗位结果缓存，复用结果', { job_key: key, mode })
           helper.jobResultMaps.set(key, cached)
           queueFeishu(data)
-          return
+          return false
         }
       } catch (e) {
         logger.error('读取岗位缓存失败', e)
       }
     }
     const wasReady = helper.jobResultMaps.get(key)?.status === 'ready'
+    let counted = false
     data.state = stateMaps.value.get(key) ?? data.state ?? {}
     stateMaps.value.set(key, data.state)
     helper.jobMaps.set(key, data)
@@ -335,6 +340,7 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
       const handler = resolvedHandlers.get(t.id)
       if (handler) {
         usedTasks.add(t.id)
+        if (mode === 'filter' && (t.state === 'request' || t.state === 'ai')) counted = true
         helper.jobResultMaps.set(key, {
           status: delivered ? 'success' : (t.state ?? 'running'),
           msg: t.stateMsg ?? '运行中',
@@ -418,19 +424,19 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
         for (const t of pipeline.value.filter((t) => !t.phase || t.phase === 'filter'))
           await runTask(t)
       }
-      if (isBlocked(key)) return
+      if (isBlocked(key)) return counted
       if (mode === 'filter') {
         helper.jobResultMaps.set(key, { status: 'ready', msg: '待投递' })
-        return
+        return true
       }
       for (const t of pipeline.value.filter((t) => t.phase === 'generate')) await runTask(t)
-      if (isBlocked(key)) return
+      if (isBlocked(key)) return false
       if (mode === 'generate') {
         const greeting = data.state.aiGreeting?.greeting
         if (!greeting?.trim()) throw new Error('仅生成需要启用并配置 AI 招呼语')
         drafts.set(key, greeting)
         helper.jobResultMaps.set(key, { status: 'ready', msg: '待确认发送' })
-        return
+        return true
       }
       for (const t of pipeline.value.filter((t) => t.phase === 'delivery')) await runTask(t)
       if (!isBlocked(key) && !delivered) {
@@ -439,8 +445,9 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
       if (!isBlocked(key) && delivered) {
         helper.jobResultMaps.set(key, { status: 'success', msg: '投递成功' })
       }
+      return delivered
     } catch (e) {
-      if (isBlocked(key)) return
+      if (isBlocked(key)) return counted
       if (e && typeof e === 'object' && 'workflowResult' in e) {
         if (delivered) {
           const result = e.workflowResult as TaskResult
@@ -451,7 +458,7 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
             msg: `投递成功，后续处理失败：${result.msg ?? ''}`,
           })
         }
-        return
+        return counted
       }
       log.error('工作流任务执行失败', e)
       helper.jobResultMaps.set(key, {
@@ -459,6 +466,7 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
         msg: delivered ? '投递成功，后续处理失败' : '执行失败',
         reason: e instanceof Error ? e.message : String(e),
       })
+      return counted
     } finally {
       if (manuallyFiltered.has(key)) markFiltered(key)
       else if (status.value === 'stop')
@@ -505,9 +513,13 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
     }
   }
   const executeOne = (data: WorkflowData<T, S>, mode: 'delivery') =>
-    withRun(() => runJob(data, mode))
+    withRun(async () => {
+      await runJob(data, mode)
+    })
   const execute = (data: WorkflowData<T, S>, index = 0) =>
-    withRun(() => runJob(data, 'auto', index))
+    withRun(async () => {
+      await runJob(data, 'auto', index)
+    })
   const executeAll = (rawDataMap: Map<string, T>, mode: WorkflowMode = 'auto') =>
     withRun(async () => {
       lastMode.value = mode
@@ -533,6 +545,8 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
       await delay(helper.conf.formData.delayDeliveryStarts, isStop)
       const seenJobs = new Set<string>()
       let repeatedJobs = 0
+      const filterLimit = helper.conf.formData.filterLimit?.value ?? 0
+      let processed = 0
       while (!isStop()) {
         const jobs = helper.jobList.value.slice()
         if (!jobs.length) break
@@ -562,12 +576,25 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
             continue
           const rawData = rawDataMap.get(jobData.key)
           if (!rawData) continue
-          await runJob(
+          const counted = await runJob(
             { jobData, rawData, state: stateMaps.value.get(jobData.key) ?? {} },
             mode,
             index,
           )
+          if (counted) processed++
           if (isStop()) break
+          if (
+            (mode === 'filter' || mode === 'generate') &&
+            filterLimit > 0 &&
+            processed >= filterLimit
+          ) {
+            const msg = `已处理 ${processed} 个岗位，达到单次${mode === 'generate' ? '生成' : '筛选'}上限`
+            logger.info(msg, { mode, processed, filterLimit })
+            void helper.notification(msg, {
+              toast: { id: 'workflow-filter-limit', color: 'info' },
+            })
+            return
+          }
           await delay(helper.conf.formData.delayDeliveryInterval, isStop)
         }
         if (isStop()) break

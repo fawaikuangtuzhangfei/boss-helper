@@ -23,6 +23,7 @@ export interface FormData {
   companySizeRange: FormDataRangeInput
   customGreeting: FormDataInput
   deliveryLimit: FormDataInputNumber
+  filterLimit: FormDataInputNumber
   greetingVariable: FormDataCheckbox
   activityFilter: FormDataCheckbox
   friendStatus: FormDataCheckbox
