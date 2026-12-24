@@ -15,6 +15,7 @@ import elmGetter from '@/utils/elmGetter'
 import { logger } from '@/utils/logger'
 
 import { GeekChatClientManager } from './chat'
+import { mountChatStatsPanel, unmountChatStatsPanel } from './chatStats'
 import type { BoosJobData } from './delivery'
 import { bossWorkflow } from './delivery'
 import { uploadImage } from './requests'
@@ -272,6 +273,12 @@ export class BossHelperCtx extends HelperContext<BossHelperCtx, BoosJobData, {}>
       path = this.rootVue.$route.path
     }
 
+    if (path.includes('/web/geek/chat')) {
+      mountChatStatsPanel()
+      return
+    }
+    unmountChatStatsPanel()
+
     try {
       if (await elmGetter.get('boss-helper-job', 3000)) {
         return
@@ -503,6 +510,13 @@ export class BossHelperCtx extends HelperContext<BossHelperCtx, BoosJobData, {}>
 // }
 
 export default defineUnlistedScript(async () => {
+  if (location.pathname.includes('/web/geek/chat')) {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', mountChatStatsPanel, { once: true })
+    } else {
+      mountChatStatsPanel()
+    }
+  }
   // hookChatSocket()
 
   initCounter()
